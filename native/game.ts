@@ -12,34 +12,41 @@ import * as sessionMod from "../js/session.js";
 import * as storeMod from "../js/store.js";
 import * as namesMod from "../js/names.js";
 
-export type Building = "hall" | "road" | "house" | "farm" | "lumber" | "well" | "market";
-export interface Cell { type: Building; pop?: number; happy?: number }
-export interface Order { id: string; want: { res: "food" | "wood"; n: number }; reward: number; createdTick: number; expiresTick: number }
+export type Building = "hall" | "road" | "house" | "farm" | "lumber" | "well" | "market" | "pipe" | "line"
+  | "watch" | "workshop" | "granary" | "outpost" | "garden" | "hens" | "rotate" | "housing" | "shops" | "works";
+export interface Cell { type: Building; pop?: number; happy?: number; pipe?: boolean; line?: boolean; backyard?: string;
+  fertility?: number; crop?: string; specialty?: string; recipe?: string; residents?: number[] }
+export interface Order { id: string; want: { res: "food" | "wood" | "planks" | "flour"; n: number }; reward: number; createdTick: number; expiresTick: number }
 export interface GameEvent { tick: number; kind: string; text: string; reason?: string; x?: number; y?: number; building?: string; reward?: number; food?: number; wood?: number; coins?: number; orderId?: string }
 export interface Goals { population?: number; orders?: number; coins?: number; days: number }
 export interface Stats { invalidActions: number; buildingsPlaced: number; demolished: number; ordersCompleted: number; daysSurvived: number; foodShortage?: boolean }
 export interface State {
   version: number; contentId: string; contentVersion: number; seed: number; tick: number; grid: { w: number; h: number };
-  terrain: number[]; cells: (Cell | null)[]; resources: { coins: number; wood: number; food: number };
+  terrain: number[]; cells: (Cell | null)[]; resources: { coins: number; wood: number; food: number; planks?: number; flour?: number };
   orders: Order[]; goals: Goals; mechanics: Building[]; roadLimit: number; stats: Stats;
   status: "active" | "won" | "lost"; endReason: string | null; events: GameEvent[];
+  frontier?: { districts: (string | null)[]; timber: number[]; wildlife: boolean[]; roadLoads: number[]; store: number;
+    merchant: { res: string; amount: number; price: number; expires: number } | null };
 }
 export interface Step { text: string; require: { type: string; building?: string; population?: number; count?: number }; count?: number }
 export interface Def {
   id: string; version: number; kind: string; name: string; seed: number; gridSize: number; stageIndex?: number;
   start: { coins: number; wood: number; food: number }; goals: Goals; mechanics: Building[]; roadLimit?: number;
   par?: { days: number; score: number } | null; theme?: string; mastery?: boolean; blurb?: string; steps?: Step[]; daily?: string; allowUndo?: boolean;
+  frontier?: boolean;
 }
 export interface Content {
   id: string; version: number; kind: string; name: string; seed: number; grid: { w: number; h: number }; terrain: number[];
   hall: { x: number; y: number }; start: Def["start"]; goals: Goals; mechanics: Building[]; roadLimit: number;
   par: Def["par"]; theme: string; steps: Step[] | null; daily: string | null; mastery: boolean; allowUndo: boolean; blurb: string;
+  frontier?: boolean;
 }
 export interface Theme { name: string; sky: number; fog: number; grass: number; hill: number; forest: number; water: number; rock: number; ambient: string }
-export interface HouseInfo { road: boolean; water: boolean; food: boolean; market: boolean; happy: number }
+export interface HouseInfo { road: boolean; water: boolean; food: boolean; market: boolean; power?: boolean; happy: number; guarded?: boolean }
 export interface Score { components: Record<string, number>; total: number; won: boolean }
-export interface Command { type: string; x?: number; y?: number; building?: string; orderId?: string; id?: string }
+export interface Command { type: string; x?: number; y?: number; building?: string; orderId?: string; id?: string; choice?: string }
 export interface Hint { kind: "place" | "fulfill"; x?: number; y?: number; type?: Building; building?: Building; orderId?: string }
+export interface FrontierOpening { building: "road" | "house"; from: "hall" | "road"; origin: { x: number; y: number }; x: number; y: number }
 
 export interface Session {
   content: Content; mode: string; allowUndo: boolean; sessionId: string; state: State; speed: number; paused: boolean;
@@ -60,6 +67,7 @@ interface RulesApi {
   BUILDINGS: Record<Building, { name: string; cost: { coins?: number; wood?: number }; desc: string; radius?: number; capacity?: number }>;
   BUILD_ORDER: Building[]; INVALID_REASONS: Record<string, string>;
   placementError(s: State, x: number, y: number, type: string): string | null;
+  frontierOpening(s: State): FrontierOpening | null;
   demolishError(s: State, x: number, y: number): string | null;
   evaluateHouses(s: State): { houses: Map<number, HouseInfo>; total: number; served: number; avgHappy: number };
   totalPopulation(s: State): number; totalCapacity(s: State): number;

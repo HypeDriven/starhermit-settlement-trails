@@ -25,7 +25,7 @@ import * as ui from "starhermit:ui";
 import { onSessionEnded, requestSignIn } from "starhermit:platform";
 import {
   Contents, Names, RestoreSession, Rules, SessionClass, Store, ValidateReplay,
-  type Building, type Content, type Def, type GameEvent, type Score, type Session, type State, type Step,
+  type Building, type Command, type Content, type Def, type FrontierOpening, type GameEvent, type Score, type Session, type State, type Step,
 } from "./game.ts";
 import * as audio from "./audio.ts";
 import { N, S, T } from "./i18n.ts";
@@ -44,7 +44,6 @@ export interface Results {
   newAchievements: { id: string; name: string; desc: string }[]; nextAvailable: boolean;
 }
 export interface Inspect { x: number; y: number; error?: string }
-const DAY_STEP_MS = 1000 / 60;
 const BEAT_MS = 700;
 
 export const app = {
@@ -72,7 +71,9 @@ export const app = {
   railRight: false,
   inspect: null as Inspect | null,
   hover: null as { x: number; y: number } | null,
+  frontierOpening: null as FrontierOpening | null,
 };
+const DAY_STEP_MS = 1000 / 60;
 let clockMs = 0;
 export const now = (): number => clockMs;
 export const fresh = (): boolean => frame().frame !== app.openedFrame;
@@ -115,7 +116,8 @@ export function modeLabel(mode: string): string {
 /** The tools in toolbox order: Inspect, the scenario's buildings, Demolish. */
 export function tools(): Tool[] {
   const st = app.session?.state;
-  return ["inspect", ...Rules.BUILD_ORDER.filter((t) => !!st && st.mechanics.includes(t)), "demolish"];
+  return ["inspect", ...Rules.BUILD_ORDER.filter((t) => !!st && st.mechanics.includes(t) &&
+    !["garden", "hens", "rotate", "housing", "shops", "works"].includes(t)), "demolish"];
 }
 
 // ------------------------------------------------------------------ screens and overlays
@@ -180,7 +182,10 @@ export function startGame(def: Def, mode: string): void {
   syncAll();
   const s = app.session;
   s.setPaused(true);
-  if (preferences().reducedMotion) {
+  if (content.frontier) {
+    // Leave time paused so players can lay out the starting settlement.
+    app.countdown = null;
+  } else if (preferences().reducedMotion) {
     s.setPaused(false);
     app.countdown = null;
   } else {
@@ -339,6 +344,14 @@ export function setTool(t: Tool): void {
   if (app.hover) tileHover(app.hover);
   else if (app.showCursor) tileHover(app.cursor);
 }
+export function buildFrontierOpening(): void {
+  const opening = app.frontierOpening;
+  if (!opening) return;
+  setTool(opening.building);
+  tileTap(opening.x, opening.y);
+  setTool("inspect");
+  ui.setFocus(null);
+}
 export function cycleTool(dir: number): void {
   const list = tools();
   const i = list.indexOf(app.tool);
@@ -347,7 +360,7 @@ export function cycleTool(dir: number): void {
 export function cycleSpeed(): void {
   const s = app.session;
   if (!s) return;
-  s.setSpeed((s.speed % 3) + 1);
+  if (!s.state.frontier || !s.paused || app.countdown != null) s.setSpeed((s.speed % 3) + 1);
   if (app.countdown == null) s.setPaused(false);
 }
 export function undo(): void {
@@ -364,6 +377,13 @@ export function fulfill(orderId: string): void {
   const r = s.submit({ type: "fulfill", orderId });
   if (r.ok) afterPlayerAction("fulfill");
   else toast(r.reason && Rules.INVALID_REASONS[r.reason] ? Names.invalidText(r.reason) : T("Cannot fulfil."), true);
+}
+export function frontierAction(command: Command): void {
+  const s = app.session;
+  if (!s || !s.state.frontier) return;
+  const result = s.submit(command);
+  if (result.ok) syncAll();
+  else toast(Names.invalidText(result.reason || "bad-command"), true);
 }
 /** main.js showHint: a suggested placement (the cursor jumps there) or an order to deliver. */
 export function showHint(): void {
@@ -454,7 +474,7 @@ function handleEvents(events: GameEvent[]): void {
     audio.playEvent(ev);
     if (ev.kind === "invalid") toast(Names.eventText(ev), true);
     if (ev.kind === "shortage") announce(Names.eventText(ev), true);
-    if (ev.kind === "order") toast(Names.eventText(ev));
+    if (ev.kind === "order" || ev.kind === "import") toast(Names.eventText(ev));
     if (platform.options().haptics && HAPTIC[ev.kind]) { try { vibrate(HAPTIC[ev.kind]!); } catch { /* none */ } }
   }
   syncAll();
@@ -463,7 +483,9 @@ function handleEvents(events: GameEvent[]): void {
 export function syncAll(): void {
   const st = app.session?.state;
   if (!st) return;
+  app.frontierOpening = Rules.frontierOpening(st);
   render.sync(st, Rules.evaluateHouses(st).houses);
+  render.setFrontierOpening(app.frontierOpening);
   audio.setIntensity(Math.min(1, st.tick / st.goals.days));
 }
 
@@ -728,6 +750,7 @@ function backdrop(): void {
 onStart(() => {
   showCursor();
   setFixedRate(60);
+ (60);
   initStyles();
   platform.initPlatform();
   audio.loadSfx();

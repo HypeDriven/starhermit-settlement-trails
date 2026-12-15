@@ -3,6 +3,7 @@
 // All transitions happen through validate()/apply()/advanceDay().
 
 import { RngStream, stateHash } from './rng.js';
+import * as F from './frontier.js';
 
 export const RULES_VERSION = 1;
 
@@ -29,8 +30,27 @@ export const BUILDINGS = {
   market: { name: 'Market',       cost: { coins: 30, wood: 12 }, terrain: [TERRAIN.GRASS, TERRAIN.HILL, TERRAIN.FOREST],
             needsRoad: true, radius: 3,
             desc: 'Serves homes within 3 tiles, raising happiness and taxes. Clears forest.' },
+  pipe:   { name: 'Water Pipe',   cost: { coins: 2 }, utilitySource: 'well',
+            desc: 'Lay on roads to carry water from a Well to homes.' },
+  line:   { name: 'Power Line',   cost: { coins: 2 }, utilitySource: 'hall',
+            desc: 'Lay on roads to carry power from the Village Hall to homes.' },
+  watch:  { name: 'Watch Post', cost: { coins: 14, wood: 5 }, terrain: [0, 2], needsRoad: true,
+            desc: 'Patrols homes within 3 tiles.' },
+  workshop: { name: 'Workshop', cost: { coins: 25, wood: 8 }, terrain: [0, 2], needsRoad: true,
+            desc: 'Turns food into flour or wood into planks for trade.' },
+  granary: { name: 'Granary', cost: { coins: 18, wood: 7 }, terrain: [0, 2], needsRoad: true,
+            desc: 'Stores surplus food and releases it during shortages.' },
+  outpost: { name: 'Hamlet', cost: { coins: 24, wood: 8 }, terrain: [0, 2],
+            desc: 'Specializes nearby production once linked to the hall.' },
+  garden: { name: 'Garden', cost: F.TOOL_COSTS.garden, desc: 'A backyard that supplies food outside winter.' },
+  hens: { name: 'Hens', cost: F.TOOL_COSTS.hens, desc: 'A backyard flock that supplies food every other day.' },
+  rotate: { name: 'Rotate Crop', cost: F.TOOL_COSTS.rotate, desc: 'Switch the crop and restore fertility after a fallow day.' },
+  housing: { name: 'Housing District', cost: F.TOOL_COSTS.housing, desc: 'Marks a tile for housing and improves home comfort.' },
+  shops: { name: 'Shop District', cost: F.TOOL_COSTS.shops, desc: 'Rewards markets near homes.' },
+  works: { name: 'Works District', cost: F.TOOL_COSTS.works, desc: 'Boosts workshops and lowers nearby home comfort.' },
 };
-export const BUILD_ORDER = ['road', 'house', 'farm', 'lumber', 'well', 'market'];
+export const FRONTIER_TOOLS = ['watch', 'workshop', 'granary', 'outpost', ...Object.keys(F.TOOL_COSTS)];
+export const BUILD_ORDER = ['road', 'house', 'farm', 'lumber', 'well', 'market', 'pipe', 'line', ...FRONTIER_TOOLS];
 
 export const ORDER_TYPES = ['food', 'wood'];
 export const MAX_ORDERS = 3;
@@ -67,6 +87,10 @@ export function createGame(content) {
     endReason: null,
     events: [{ tick: 0, kind: 'start', text: 'Settlement founded.' }],
   };
+  if (content.frontier) {
+    state.frontier = F.frontierState(state.terrain);
+    Object.assign(state.resources, { planks: 0, flour: 0 });
+  }
   return state;
 }
 
@@ -101,7 +125,7 @@ export function connectedRoads(state) {
   const connected = new Set();
   const queue = [];
   for (let i = 0; i < state.cells.length; i++) {
-    if (state.cells[i] && state.cells[i].type === 'hall') { connected.add(i); queue.push(i); }
+    if (state.cells[i]?.type === 'hall' || (state.frontier && state.cells[i]?.type === 'outpost')) { connected.add(i); queue.push(i); }
   }
   while (queue.length) {
     const ci = queue.shift();
@@ -112,7 +136,7 @@ export function connectedRoads(state) {
       if (connected.has(ni)) continue;
       const nb = state.cells[ni];
       if (!nb) continue;
-      if (fromType !== 'hall' && fromType !== 'road' && nb.type !== 'road') continue;
+      if (fromType !== 'hall' && fromType !== 'outpost' && fromType !== 'road' && nb.type !== 'road') continue;
       connected.add(ni); queue.push(ni);
     }
   }
@@ -124,9 +148,29 @@ export function isRoadConnected(state, x, y, connected) {
   const conn = connected || connectedRoads(state);
   for (const [nx, ny] of neighbors4(state, x, y)) {
     const b = state.cells[ny * state.grid.w + nx];
-    if (b && (b.type === 'hall' || (b.type === 'road' && conn.has(ny * state.grid.w + nx)))) return true;
+    if (b && (b.type === 'hall' || (state.frontier && b.type === 'outpost') ||
+        (b.type === 'road' && conn.has(ny * state.grid.w + nx)))) return true;
   }
   return false;
+}
+
+/** The first two optional Frontier placements, chosen by the normal build rules. */
+export function frontierOpening(state) {
+  if (!state.frontier || state.status !== 'active' || state.tick > 0) return null;
+  const hall = findBuildings(state, 'hall')[0];
+  if (!hall) return null;
+  const roads = neighbors4(state, hall.x, hall.y)
+    .filter(([x, y]) => buildingAt(state, x, y)?.type === 'road');
+  if (!roads.length) {
+    const tile = neighbors4(state, hall.x, hall.y).find(([x, y]) => !placementError(state, x, y, 'road'));
+    return tile ? { building: 'road', from: 'hall', origin: hall, x: tile[0], y: tile[1] } : null;
+  }
+  if (findBuildings(state, 'house').length) return null;
+  for (const [x, y] of roads) {
+    const tile = neighbors4(state, x, y).find(([tx, ty]) => !placementError(state, tx, ty, 'house'));
+    if (tile) return { building: 'house', from: 'road', origin: { x, y }, x: tile[0], y: tile[1] };
+  }
+  return null;
 }
 
 // Would placing at (x,y) touch any connected network cell? (road extension rule)
@@ -165,6 +209,25 @@ export function findBuildings(state, type) {
   return out;
 }
 
+// Map each road reached by a service back toward its source. When suggesting
+// construction, let the path visit roads where that service has not been laid.
+function utilityRoads(state, type, planning = false) {
+  const { w } = state.grid;
+  const parent = new Map();
+  const queue = findBuildings(state, BUILDINGS[type].utilitySource).map(({ x, y }) => idx(state, x, y));
+  for (let q = 0; q < queue.length; q++) {
+    const i = queue[q];
+    for (const [x, y] of neighbors4(state, i % w, Math.floor(i / w))) {
+      const next = idx(state, x, y);
+      const cell = state.cells[next];
+      if (cell?.type !== 'road' || (!planning && !cell[type]) || parent.has(next)) continue;
+      parent.set(next, i);
+      queue.push(next);
+    }
+  }
+  return parent;
+}
+
 // ---- Needs / happiness -------------------------------------------------------
 // Recomputes per-house happiness and returns summary. Mutates nothing; returns
 // { houses: Map(idx -> {needs, happy}), served, total, avgHappy }.
@@ -176,15 +239,23 @@ export function evaluateHouses(state) {
   const housesInfo = new Map();
   let served = 0, happySum = 0;
   const hasFood = state.resources.food > 0 || state.stats.foodShortage !== true;
+  const pipes = state.mechanics.includes('pipe') ? utilityRoads(state, 'pipe') : null;
+  const lines = state.mechanics.includes('line') ? utilityRoads(state, 'line') : null;
   for (const hs of houses) {
     const road = isRoadConnected(state, hs.x, hs.y, conn);
-    const water = wells.some(wl => chebyshev(hs.x, hs.y, wl.x, wl.y) <= BUILDINGS.well.radius);
+    const adjacent = neighbors4(state, hs.x, hs.y);
+    const water = pipes ? adjacent.some(([x, y]) => pipes.has(idx(state, x, y)))
+      : wells.some(wl => chebyshev(hs.x, hs.y, wl.x, wl.y) <= BUILDINGS.well.radius);
+    const power = lines ? adjacent.some(([x, y]) => lines.has(idx(state, x, y))) : null;
     const market = markets.some(mk => chebyshev(hs.x, hs.y, mk.x, mk.y) <= BUILDINGS.market.radius);
-    const needCount = (road ? 1 : 0) + (water ? 1 : 0) + (hasFood ? 1 : 0);
-    let happy = needCount / 3;
+    const needCount = Number(road) + Number(water) + Number(hasFood) + Number(power === true);
+    let happy = needCount / (lines ? 4 : 3);
     if (market) happy = Math.min(1, happy + 0.2);
-    if (road && water && hasFood) served++;
-    housesInfo.set(hs.y * state.grid.w + hs.x, { road, water, food: hasFood, market, happy });
+    const local = state.frontier ? F.frontierHappiness(state, idx(state, hs.x, hs.y)) : null;
+    if (local) happy = Math.max(0, Math.min(1, happy + local.adjustment));
+    if (road && water && hasFood && power !== false) served++;
+    housesInfo.set(hs.y * state.grid.w + hs.x, { road, water, food: hasFood, market, happy,
+      ...(lines ? { power } : {}), ...(local ? { guarded: local.guarded } : {}) });
     happySum += happy;
   }
   return {
@@ -203,7 +274,7 @@ export function totalPopulation(state) {
 
 export function totalCapacity(state) {
   let cap = 0;
-  for (const c of state.cells) if (c && c.type === 'house') cap += BUILDINGS.house.capacity;
+  for (const c of state.cells) if (c && c.type === 'house') cap += F.capacity(state, c);
   return cap;
 }
 
@@ -221,7 +292,17 @@ export function placementError(state, x, y, type) {
   if (state.status !== 'active') return 'game-over';
   if (!state.mechanics.includes(type)) return 'building-disabled';
   if (!inBounds(state, x, y)) return 'out-of-bounds';
-  if (buildingAt(state, x, y)) return 'occupied';
+  const cell = buildingAt(state, x, y);
+  if (state.frontier && Object.hasOwn(F.TOOL_COSTS, type)) {
+    return F.frontierPlacementError(state, idx(state, x, y), type)
+      || (canAfford(state, type) ? null : 'insufficient-funds');
+  }
+  if (def.utilitySource) {
+    if (cell?.type !== 'road') return 'utility-needs-road';
+    if (cell[type]) return 'utility-already-laid';
+    return canAfford(state, type) ? null : 'insufficient-funds';
+  }
+  if (cell) return 'occupied';
   const t = terrainAt(state, x, y);
   if (!def.terrain.includes(t)) return 'terrain';
   if (def.unique && findBuildings(state, type).length > 0) return 'hall-unique';
@@ -252,7 +333,13 @@ export const INVALID_REASONS = {
   'insufficient-resources': 'You lack the goods this order requires.',
   'bad-command': 'Malformed command.',
   'road-limit': 'This scenario limits how many roads may exist at once.',
+  'utility-needs-road': 'Lay this service on a road.',
+  'utility-already-laid': 'This road already carries that service.',
   'undo-unavailable': 'Undo is not available in this mode.',
+  'frontier-farm-only': 'Choose a farm to rotate.',
+  'frontier-house-only': 'Choose a house for the backyard.',
+  'frontier-already': 'That tile already has this improvement.',
+  'frontier-no-merchant': 'A connected market needs an active merchant.',
 };
 
 export function demolishError(state, x, y) {
@@ -307,6 +394,9 @@ export function suggestAction(state) {
   const pop = totalPopulation(state);
   const houses = findBuildings(state, 'house');
   const evald = evaluateHouses(state);
+  if (state.mechanics.includes('pipe') && state.mechanics.includes('line')) {
+    return suggestUtilities(state, legal.placements, houses, evald.houses);
+  }
   const prio = [];
   if (legal.fulfill.length) prio.push({ kind: 'fulfill', orderId: legal.fulfill[0] });
   // Priority: houses need water -> well; low food -> farm; low wood -> lumber;
@@ -329,6 +419,42 @@ export function suggestAction(state) {
     if (p) return { kind: 'place', ...p };
   }
   if (legal.placements.length) return { kind: 'place', ...legal.placements[0] };
+  return null;
+}
+
+function suggestUtilities(state, placements, houses, needs) {
+  const asHint = (p) => p ? { kind: 'place', ...p } : null;
+  const nearRoad = (p) => neighbors4(state, p.x, p.y).some(([x, y]) => buildingAt(state, x, y)?.type === 'road');
+  if (!houses.length) {
+    const house = placements.find(p => p.type === 'house' && nearRoad(p));
+    if (house) return asHint(house);
+    return asHint(placements.find(p => p.type === 'road' && isRoadConnected(state, p.x, p.y)));
+  }
+  const { w } = state.grid;
+  for (const house of houses) {
+    const info = needs.get(idx(state, house.x, house.y));
+    const nearby = neighbors4(state, house.x, house.y);
+    for (const type of ['pipe', 'line']) {
+      if (type === 'pipe' ? info.water : info.power) continue;
+      const paths = utilityRoads(state, type, true);
+      let end = nearby.map(([x, y]) => idx(state, x, y)).find(i => paths.has(i));
+      const missing = [];
+      while (end !== undefined && paths.has(end)) {
+        if (!state.cells[end][type]) missing.push(end);
+        end = paths.get(end);
+      }
+      const next = missing.pop();
+      if (next !== undefined) {
+        const x = next % w, y = Math.floor(next / w);
+        const p = placements.find(p => p.type === type && p.x === x && p.y === y);
+        if (p) return asHint(p);
+      } else if (type === 'pipe') {
+        const p = placements.find(p => p.type === 'well' && nearby.some(([x, y]) =>
+          buildingAt(state, x, y)?.type === 'road' && Math.abs(p.x - x) + Math.abs(p.y - y) === 1));
+        if (p) return asHint(p);
+      }
+    }
+  }
   return null;
 }
 
@@ -355,6 +481,20 @@ export function validate(state, cmd) {
     case 'fulfill': {
       if (typeof cmd.orderId !== 'string') return { ok: false, reason: 'bad-command' };
       const err = fulfillError(state, cmd.orderId);
+      return err ? { ok: false, reason: err } : { ok: true };
+    }
+    case 'configure': {
+      if (!state.frontier || state.status !== 'active' ||
+          !Number.isInteger(cmd.x) || !Number.isInteger(cmd.y) || !inBounds(state, cmd.x, cmd.y)) {
+        return { ok: false, reason: 'bad-command' };
+      }
+      const cell = buildingAt(state, cmd.x, cmd.y);
+      const choices = cell?.type === 'outpost' ? F.SPECIALTIES : cell?.type === 'workshop' ? F.RECIPES : [];
+      return choices.includes(cmd.choice) ? { ok: true } : { ok: false, reason: 'bad-command' };
+    }
+    case 'import': {
+      if (state.status !== 'active') return { ok: false, reason: 'game-over' };
+      const err = F.buyImport(state);
       return err ? { ok: false, reason: err } : { ok: true };
     }
     default:
@@ -384,14 +524,33 @@ export function apply(state, cmd) {
     const cell = { type: cmd.building };
     if (cmd.building === 'house') { cell.pop = 0; }
     const ci = idx(next, cmd.x, cmd.y);
-    if (next.terrain[ci] === TERRAIN.FOREST) next.terrain[ci] = TERRAIN.GRASS; // clearing
-    next.cells[ci] = cell;
+    if (next.frontier && Object.hasOwn(F.TOOL_COSTS, cmd.building)) F.applyFrontierTool(next, ci, cmd.building);
+    else if (def.utilitySource) next.cells[ci][cmd.building] = true;
+    else {
+      F.clearFrontierForest(next, ci);
+      if (next.terrain[ci] === TERRAIN.FOREST) next.terrain[ci] = TERRAIN.GRASS; // clearing
+      next.cells[ci] = cell;
+    }
     next.stats.buildingsPlaced++;
     pushEvent(next, { tick: next.tick, kind: 'place', x: cmd.x, y: cmd.y, building: cmd.building, text: `${def.name} built.` });
+  } else if (cmd.type === 'configure') {
+    const cell = buildingAt(next, cmd.x, cmd.y);
+    cell[cell.type === 'outpost' ? 'specialty' : 'recipe'] = cmd.choice;
+    pushEvent(next, { tick: next.tick, kind: 'configure', text: cmd.choice });
+  } else if (cmd.type === 'import') {
+    const offer = next.frontier.merchant;
+    next.resources.coins -= offer.price;
+    next.resources[offer.res] += offer.amount;
+    next.frontier.merchant = null;
+    pushEvent(next, { tick: next.tick, kind: 'import', text: 'Merchant goods delivered.' });
   } else if (cmd.type === 'demolish') {
     const b = buildingAt(next, cmd.x, cmd.y);
     const def = BUILDINGS[b.type];
     for (const res in def.cost) next.resources[res] += Math.floor(def.cost[res] / 2);
+    for (const type of ['pipe', 'line']) {
+      if (!b[type]) continue;
+      for (const res in BUILDINGS[type].cost) next.resources[res] += Math.floor(BUILDINGS[type].cost[res] / 2);
+    }
     next.cells[idx(next, cmd.x, cmd.y)] = null;
     next.stats.demolished++;
     pushEvent(next, { tick: next.tick, kind: 'demolish', x: cmd.x, y: cmd.y, building: b.type, text: `${def.name} demolished (half refund).` });
@@ -411,10 +570,11 @@ export function apply(state, cmd) {
 // ---- Day advance ----------------------------------------------------------------
 function makeOrder(state, rng) {
   const day = state.tick;
-  const res = ORDER_TYPES[rng.int(0, ORDER_TYPES.length - 1)];
-  const base = res === 'food' ? 6 : 4;
+  const goods = state.frontier ? ['food', 'wood', 'planks', 'flour'] : ORDER_TYPES;
+  const res = goods[rng.int(0, goods.length - 1)];
+  const base = res === 'food' ? 6 : res === 'wood' ? 4 : 2;
   const n = base + rng.int(0, 3) + Math.floor(day / 5);
-  const reward = n * (res === 'food' ? 4 : 4) + rng.int(2, 8);
+  const reward = n * (goods.indexOf(res) > 1 ? 8 : 4) + rng.int(2, 8);
   return {
     id: 'ord-' + (state.orderSeq++),
     want: { res, n },
@@ -433,8 +593,10 @@ export function advanceDay(state) {
 
   // Production
   let foodMade = 0, woodMade = 0, taxes = 0;
-  const evalBefore = evaluateHouses(next);
-  for (let i = 0; i < next.cells.length; i++) {
+  if (next.frontier) {
+    const produced = F.produceFrontier(next);
+    ({ food: foodMade, wood: woodMade, taxes } = produced);
+  } else for (let i = 0; i < next.cells.length; i++) {
     const c = next.cells[i];
     if (!c) continue;
     const x = i % next.grid.w, y = (i / next.grid.w) | 0;
@@ -453,13 +615,16 @@ export function advanceDay(state) {
       taxes += servedHere * 2;
     }
   }
-  next.resources.food += foodMade;
-  next.resources.wood += woodMade;
-  next.resources.coins += taxes;
+  if (!next.frontier) {
+    next.resources.food += foodMade;
+    next.resources.wood += woodMade;
+    next.resources.coins += taxes;
+  }
 
   // Consumption: 1 food per 2 residents (rounded up)
   const pop = totalPopulation(next);
-  const need = Math.ceil(pop / 2);
+  const need = Math.ceil(pop / 2) + (pop && next.frontier && F.seasonAt(next.tick) === 'Winter' ? 1 : 0);
+  if (next.frontier) F.handleGranaries(next, need);
   let shortage = false;
   if (pop > 0) {
     if (next.resources.food >= need) {
@@ -478,9 +643,12 @@ export function advanceDay(state) {
     const cell = next.cells[hs.y * next.grid.w + hs.x];
     cell.happy = Math.round(info.happy * 100) / 100;
     if (shortage) cell.happy = Math.max(0, cell.happy - 0.34);
-    if (cell.happy >= 0.66 && !shortage && cell.pop < BUILDINGS.house.capacity) {
+    const missingUtility = (next.mechanics.includes('pipe') && !info.water) || info.power === false;
+    if (next.frontier) {
+      F.ageHousehold(next, cell, cell.happy, shortage);
+    } else if (cell.happy >= 0.66 && !shortage && !missingUtility && cell.pop < BUILDINGS.house.capacity) {
       cell.pop++;
-    } else if ((cell.happy < 0.34 || shortage) && cell.pop > 0) {
+    } else if ((cell.happy < 0.34 || shortage || missingUtility) && cell.pop > 0) {
       cell.pop--;
       pushEvent(next, { tick: next.tick, kind: 'leave', x: hs.x, y: hs.y, text: 'A resident left an unhappy home.' });
     }
@@ -498,6 +666,7 @@ export function advanceDay(state) {
     pushEvent(next, { tick: next.tick, kind: 'order', orderId: order.id, text: `New trade order: ${order.want.n} ${order.want.res} for ${order.reward} coins.` });
   }
   next.rng = rng.snapshot();
+  if (next.frontier) F.updateMerchant(next);
 
   if (foodMade || woodMade || taxes) {
     pushEvent(next, { tick: next.tick, kind: 'produce', food: foodMade, wood: woodMade, coins: taxes,

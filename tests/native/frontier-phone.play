@@ -1,0 +1,43 @@
+# viewport 390x844@2
+ready
+until 600 Daily Trail
+frames 20
+touch =Practice
+until 300 Start Frontier Charter
+touch =Start Frontier Charter
+until 400 Day 0 / 56
+expect Resume time
+save frontier-opening
+touch Village Hall → Road
+until 300 Road → House
+touch Road → House
+until 300 Resume time ▶
+frames 35
+touch Well (
+frames 8
+touch 234 433
+frames 14
+touch Watch Post (
+frames 8
+touch 233 411
+frames 14
+touch Granary (
+frames 8
+touch 195 433
+frames 14
+touch Inspect,
+frames 10
+touch 214 400
+until 180 ✅ Patrol
+touch =Garden
+until 180 Garden
+expect Children:
+save frontier-home
+touch Toggle inspector panel
+frames 10
+touch =Resume time
+frames 10
+touch =Speed 1
+until 1500 Summer
+expect Stored food:
+save frontier-season

@@ -32,12 +32,13 @@ import { frame } from "starhermit:engine";
 import { bindings, requestRebind } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
+import { capacity, RECIPES, ROAD_CAPACITY, seasonAt, SPECIALTIES } from "../js/frontier.js";
 import { Contents, Names, Rules, Store, type Def } from "./game.ts";
 import { N, S, T } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import {
-  app, canUndo, centerCamera, closeOverlay, cycleSpeed, fresh, fulfill, hasAutosave, inGame, invite, later, lbText, modeLabel, nextStage,
+  app, buildFrontierOpening, canUndo, centerCamera, closeOverlay, cycleSpeed, fresh, frontierAction, fulfill, hasAutosave, inGame, invite, later, lbText, modeLabel, nextStage,
   pauseGame, profileName, quickPlay, quitToTitle, renderBoard, replayTutorials, restart, resumeAutosave, resumeGame, setTool, showHint,
   showHelp, showPicker, showScores, showSettings, showTitle, signIn, sound, startGame, tools, topOverlay, undo, type Overlay, type Tool,
 } from "./main.ts";
@@ -270,6 +271,12 @@ function learnList(w: number): void {
   }, { spacing: 10, width: w });
 }
 function practiceCards(w: number): void {
+  const frontier = Contents.practiceContent("frontier");
+  ui.column("practice-frontier", () => {
+    para(Names.contentName(frontier), w - 32, "h3", "frontier-title");
+    para(Names.contentBlurb(frontier), w - 32, "text");
+    button({ id: "btn-practice-frontier", text: T("Start Frontier Charter"), style: "btn-primary", act: () => startGame(frontier, "practice") });
+  }, { style: "setup-card", width: w, spacing: 10 });
   for (const d of ["relaxed", "normal", "hard"]) {
     const def = Contents.practiceContent(d, 0xc0ffee);
     ui.column(`practice-${d}`, () => {
@@ -299,7 +306,10 @@ function setupCard(def: Def, w: number, ranked: boolean, expected: string, onSta
 }
 
 // ------------------------------------------------------------------ the game (#screen-game)
-const TOOL_ICONS: Record<string, string> = { road: "🛤", house: "🏠", farm: "🌾", lumber: "🪓", well: "💧", market: "⚖️", demolish: "✖️", inspect: "🔍" };
+const TOOL_ICONS: Record<string, string> = { road: "🛤", house: "🏠", farm: "🌾", lumber: "🪓", well: "💧", market: "⚖️",
+  pipe: "◈", line: "⚡", watch: "🛡", workshop: "⚒", granary: "▣", outpost: "◉", garden: "🌱", hens: "🥚",
+  rotate: "⟳", housing: "⌂", shops: "◇", works: "⚙", demolish: "✖️", inspect: "🔍" };
+const STOCK_ICONS: Record<string, string> = { food: "🌾", wood: "🪵", planks: "▤", flour: "◈" };
 export function costText(cost: { coins?: number; wood?: number }): string {
   const parts: string[] = [];
   if (cost.coins) parts.push(cost.coins + "🪙");
@@ -319,6 +329,7 @@ function gameScreen(L: Layout): void {
   // rails
   const railW = L.land ? 224 : L.wide ? 272 : Math.min(320, L.lw * 0.78);
   let top = L.wide ? 54 : L.land ? 48 : L.phone ? 0 : 64;
+  if (st.frontier && !L.phone) top = Math.max(top, hudH);
   let bottom = L.wide ? 102 : L.land ? 80 : 112;
   if (L.phone) { bottom = tbH + 20 + 8; }
   const railH = L.phone ? Math.min(L.lh * 0.42, L.lh - bottom - hudH - 8) : L.lh - top - bottom;
@@ -337,7 +348,7 @@ function gameScreen(L: Layout): void {
   tutorialCard(L, tbH);
   hud(L);
   if (toggles) {
-    const ty = L.wide ? 58 : L.land ? 52 : L.phone ? hudH - 46 : 58;
+    const ty = st.frontier ? hudH : L.land ? 52 : L.phone ? hudH - 46 : 58;
     ui.place("toggle-l", { anchor: "top-start", x: 6, y: ty }, () => {
       button({ id: "rail-left-toggle", text: "☰", name: T("Toggle objectives panel"), style: "rail-toggle", selected: app.railLeft, act: () => { toggleRail("left"); later(() => ui.setFocus(null)); }, width: 44 });
     });
@@ -345,12 +356,20 @@ function gameScreen(L: Layout): void {
       button({ id: "rail-right-toggle", text: "ℹ", name: T("Toggle inspector panel"), style: "rail-toggle", selected: app.railRight, act: () => { toggleRail("right"); later(() => ui.setFocus(null)); }, width: 44 });
     });
   }
+  if (st.frontier && st.tick === 0 && (app.frontierOpening || s.paused) && !topOverlay()) {
+    const opening = app.frontierOpening;
+    const w = Math.min(330, L.lw - 108);
+    const label = opening ? `${Names.buildingName(opening.from)} → ${Names.buildingName(opening.building)} · ${T("Tile {x},{y}", { x: opening.x, y: opening.y })}` : T("Resume time");
+    ui.place("frontier-opening", { anchor: "top-start", x: (L.lw - w) / 2, y: hudH }, () => {
+      button({ id: "frontier-opening-action", style: "btn-primary", text: label, width: w,
+        name: opening ? label : `${T("Resume time")} ▶`, act: opening ? buildFrontierOpening : cycleSpeed });
+    });
+  }
   if (app.countdown != null) {
     const size = Math.max(64, Math.min(144, L.lw * 0.18));
     ui.place("countdown", { anchor: "center" }, () => { ui.style(__l10nStyle("countdown"), __l10nStyle({ text: { size } })).id("countdown").label(app.countdown!); });
   }
   boardTargets(L);
-  void st;
 }
 function toggleRail(which: "left" | "right"): void {
   if (which === "left") { app.railLeft = !app.railLeft; if (app.railLeft && isPhonePortrait()) app.railRight = false; }
@@ -393,7 +412,7 @@ function objectiveRail(w: number): void {
     for (const o of st.orders) {
       const can = (st.resources[o.want.res] || 0) >= o.want.n;
       const left = o.expiresTick - st.tick;
-      const text = `${o.want.n} ${o.want.res === "food" ? "🌾" : "🪵"} → ${o.reward} 🪙`;
+      const text = `${o.want.n} ${STOCK_ICONS[o.want.res]} → ${o.reward} 🪙`;
       const deliverBtn = (): void => button({ id: `deliver-${o.id}`, text: T("Deliver"), name: `${T("Deliver")} ${o.want.n} ${T(o.want.res)}`, style: "btn-small", disabled: !can, act: () => fulfill(o.id), quiet: true, tip: can ? T("Fulfil this order") : T("Not enough goods yet") });
       const fits = textWidth(text, "order-text") + textWidth(T("{n}d", { n: left }), "exp") + buttonWidth(T("Deliver"), "btn-small") + 16 + 20 <= w;
       if (fits) {
@@ -412,6 +431,13 @@ function objectiveRail(w: number): void {
       }
     }
   }, { spacing: 6, width: w });
+  const offer = st.frontier?.merchant;
+  if (offer) {
+    para(T("Merchant"), w, "rail-sub", "merchant-heading");
+    const label = T("Import {n} {goods} for {price}", { n: offer.amount, goods: T(offer.res), price: offer.price });
+    button({ id: "frontier-import", text: label, width: w, disabled: st.resources.coins < offer.price,
+      act: () => frontierAction({ type: "import" }) });
+  }
   ui.spacer(0.0001);
   para(T("Event log"), w, "rail-sub", "log-h");
   ui.column("event-log", () => {
@@ -425,27 +451,74 @@ function inspectorRail(w: number): void {
   const ins = app.inspect;
   if (!ins) { para(T("Select a tile or building."), w, "dim", "inspector-empty"); return; }
   const { x, y } = ins;
-  const t = st.terrain[y * st.grid.w + x]!;
-  const b = st.cells[y * st.grid.w + x];
+  const i = y * st.grid.w + x;
+  const t = st.terrain[i]!;
+  const b = st.cells[i];
   para(T("Tile {x},{y}", { x, y }), w, "h3", "inspect-tile");
   para(T("Terrain: {terrain}", { terrain: T(Rules.TERRAIN_NAME[t]!) }), w, "text", "inspect-terrain");
   if (b) {
     para(Names.buildingName(b.type), w, "text", "inspect-building");
+    if (b.pipe) para(Names.buildingName("pipe"), w, "text", "inspect-pipe");
+    if (b.line) para(Names.buildingName("line"), w, "text", "inspect-line");
     if (b.type === "house") {
-      para(T("Residents: {n}/4 · Happiness: {pct}%", { n: b.pop || 0, pct: Math.round((b.happy ?? 0) * 100) }), w, "text", "inspect-residents");
       const info = Rules.evaluateHouses(st).houses.get(y * st.grid.w + x);
+      const pct = Math.round((info?.happy ?? 0) * 100);
+      const residents = st.frontier ? T("Residents: {n}/{beds} · Happiness: {pct}%", { n: b.pop || 0, beds: capacity(st, b), pct })
+        : T("Residents: {n}/4 · Happiness: {pct}%", { n: b.pop || 0, pct });
+      para(residents, w, "text", "inspect-residents");
       if (info) {
-        const needs = [`${info.road ? "✅" : "❌"} ${T("road")}`, `${info.water ? "✅" : "❌"} ${T("water")}`, `${info.food ? "✅" : "❌"} ${T("food")}`, `${info.market ? "✅" : "➖"} ${T("market")}`];
+        const needs = [`${info.road ? "✅" : "❌"} ${T("road")}`, `${info.water ? "✅" : "❌"} ${T("water")}`];
+        if (info.power !== undefined) needs.push(`${info.power ? "✅" : "❌"} ${T("power")}`);
+        needs.push(`${info.food ? "✅" : "❌"} ${T("food")}`);
+        if (st.mechanics.includes("market")) needs.push(`${info.market ? "✅" : "➖"} ${T("market")}`);
+        if (info.guarded !== undefined) needs.push(`${info.guarded ? "✅" : "➖"} ${T("Patrol")}`);
         para(needs.join(" · "), w, "text", "inspect-needs");
       }
     }
   } else if (ins.error) para(Names.invalidText(ins.error), w, "text", "inspect-error");
+  if (st.frontier) {
+    const tileTool = (building: Tool): void => {
+      if (Rules.placementError(st, x, y, building)) return;
+      button({ id: `frontier-${building}`, text: Names.buildingName(building), width: w,
+        act: () => frontierAction({ type: "place", x, y, building }) });
+    };
+    const choices = (items: string[], selected: string): void => {
+      for (const choice of items) {
+        button({ id: `frontier-choice-${choice}`, text: T(choice), width: w, selected: choice === selected,
+          act: () => frontierAction({ type: "configure", choice, x, y }) });
+      }
+    };
+    if (b?.type === "road") para(T("Road traffic: {n}", { n: `${st.frontier.roadLoads[i]}/${ROAD_CAPACITY}` }), w, "text");
+    if (t === Rules.TERRAIN.FOREST) {
+      para(T("Standing timber: {n}", { n: st.frontier.timber[i]! }), w, "text");
+      if (st.frontier.wildlife[i]) para(T("Forage spot"), w, "text");
+    }
+    if (b?.type === "house") {
+      const ages = b.residents ?? [];
+      para(T("Children: {children} · Adults: {adults} · Elders: {elders}", {
+        children: ages.filter(age => age < 4).length, adults: ages.filter(age => age >= 4 && age < 18).length,
+        elders: ages.filter(age => age >= 18).length,
+      }), w, "text");
+      if (b.backyard) para(Names.buildingName(b.backyard), w, "text");
+      tileTool("garden");
+      tileTool("hens");
+    }
+    if (b?.type === "farm") {
+      para(T("Crop: {crop} · Fertility: {n}%", { crop: T(b.crop ?? "Grain"), n: b.fertility ?? 100 }), w, "text");
+      tileTool("rotate");
+    }
+    if (b?.type === "workshop") choices(RECIPES, b.recipe ?? "Flour");
+    if (b?.type === "outpost") choices(SPECIALTIES, b.specialty ?? "Fields");
+    const district = st.frontier.districts[i];
+    if (district) para(T(district), w, "h3");
+    for (const tool of ["housing", "shops", "works"] as const) tileTool(tool);
+  }
 }
 /** #hud-top: resources, day and mode, the speed / undo / hint / centre / pause buttons. */
 function hud(L: Layout): void {
   const s = app.session!, st = s.state;
-  let pop = 0, cap = 0;
-  for (const c of st.cells) if (c && c.type === "house") { pop += c.pop || 0; cap += 4; }
+  const frontier = st.frontier;
+  const pop = Rules.totalPopulation(st), cap = Rules.totalCapacity(st);
   const ev = Rules.evaluateHouses(st);
   const small = L.phone;
   const res: [string, string, string][] = [
@@ -474,6 +547,7 @@ function hud(L: Layout): void {
     ui.row("hud-center", () => {
       ui.row("hud-day", () => ui.style(__l10nStyle("day")).id("hud-day-text").label(T("Day {day} / {days}", { day: st.tick, days: st.goals.days })), { style: "day-pill" });
       ui.row("hud-mode", () => ui.style(__l10nStyle("pill-text")).label(modeLabel(app.mode)), { style: "pill" });
+      if (frontier) ui.row("hud-season", () => ui.style(__l10nStyle("pill-text")).label(T(seasonAt(st.tick))), { style: "pill" });
     }, { spacing: 10, align: "center" });
   };
   ui.place("hud", { anchor: "top-start", x: 0, y: 0 }, () => {
@@ -485,6 +559,13 @@ function hud(L: Layout): void {
       } else {
         ui.row("hud-row", () => { resources(); ui.spacer(); center(); ui.spacer(); buttons(); }, { width: L.lw - 20, align: "center" });
       }
+      if (frontier) ui.row("frontier-stock-row", () => {
+        ui.spacer();
+        ui.column("frontier-stock-pill", () => para(T("Stored food: {food} · Planks: {planks} · Flour: {flour}", {
+          food: frontier.store, planks: st.resources.planks ?? 0, flour: st.resources.flour ?? 0,
+        }), L.lw - 44, "pill-text", "frontier-stock"), { style: "pill" });
+        ui.spacer();
+      }, { width: L.lw - 20, align: "center" });
     }, { spacing: 6, width: L.lw, padding: { top: 6, bottom: 6, start: 10, end: 10 } }));
   });
 }
@@ -494,7 +575,7 @@ function toolbox(L: Layout, x: number): void {
   const list = tools();
   const vertical = L.land;
   const noNames = L.phone;
-  const tw = vertical ? 76 : noNames ? 56 : 0;
+  const tw = vertical ? 76 : noNames ? 64 : st.frontier ? 110 : 0;
   const face = (t: Tool, cost: string): void => {
     ui.style(__l10nStyle("tool-ico")).label(TOOL_ICONS[t] ?? "🔨");
     if (!noNames) ui.style(__l10nStyle("tool-nm")).label(toolName(t));
@@ -526,8 +607,8 @@ function toolbox(L: Layout, x: number): void {
       }, { style: "toolbox", spacing: 0 });
     } else {
       // wrap rows within the window (phone portrait: icon tools wrap, centred)
-      const unit = noNames ? 56 + 5 : 0;
-      const perRow = noNames ? Math.max(1, Math.floor((maxW - 12 + 5) / unit)) : list.length;
+      const unit = tw + 5;
+      const perRow = noNames || st.frontier ? Math.max(1, Math.floor((maxW - 12 + 5) / unit)) : list.length;
       r = ui.column("toolbox-box", () => {
         for (let i = 0; i < list.length; i += perRow) {
           ui.row(`toolbox-r${i}`, () => list.slice(i, i + perRow).forEach((t, k) => toolBtn(t, i + k)), { spacing: noNames ? 5 : 7, justify: "center" });
@@ -749,7 +830,9 @@ function helpPanel(w: number): void {
   };
   para(T("Goal"), w, "h3-accent", "help-goal");
   card("help-g1", plain(T("Grow your settlement to meet the charter objectives before the final day. Residents move into **happy** homes and leave unhappy ones.")));
-  card("help-g2", plain(T("A happy home has three things: a **road** connected to the Village Hall, **water** from a Well within 2 tiles, and **food** in the town stockpile. A nearby Market adds comfort and tax income.")));
+  card("help-g2", app.def?.mechanics.includes("pipe")
+    ? Names.contentBlurb(app.def)
+    : plain(T("A happy home has three things: a **road** connected to the Village Hall, **water** from a Well within 2 tiles, and **food** in the town stockpile. A nearby Market adds comfort and tax income.")));
   para(T("Buildings"), w, "h3-accent", "help-buildings");
   for (const t of Rules.BUILD_ORDER) card(`help-b-${t}`, `${TOOL_ICONS[t]} ${Names.buildingName(t)} (${costText(Rules.BUILDINGS[t].cost)}) — ${Names.buildingDesc(t)}`);
   para(T("Trade orders"), w, "h3-accent", "help-orders");

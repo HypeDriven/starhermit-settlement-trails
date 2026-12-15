@@ -272,6 +272,19 @@ export function dailyContent(dateISO, timeOffsetDays = 0) {
 
 // ---- Practice --------------------------------------------------------------------
 export function practiceContent(difficulty = 'normal', seed = null) {
+  if (difficulty === 'frontier') {
+    const s = seed ?? hashString('frontier-charter');
+    return {
+      id: 'practice-frontier-' + s.toString(16), version: CONTENT_VERSION, kind: 'practice',
+      name: 'Frontier Charter', seed: s, gridSize: 12,
+      terrainOpts: { hills: 2, forests: 6, rocks: 1 },
+      start: { coins: 230, wood: 65, food: 30 },
+      goals: { population: 16, orders: 5, days: 56 },
+      mechanics: [...TIER_MECHANICS[4], ...R.FRONTIER_TOOLS],
+      frontier: true, allowUndo: true, theme: 'meadow',
+      blurb: 'Unranked. Build for the seasons, follow the road traffic and trade your finished goods.',
+    };
+  }
   const presets = {
     relaxed: { size: 10, start: { coins: 120, wood: 40, food: 20 }, goals: { population: 10, days: 45 }, tier: 4 },
     normal:  { size: 10, start: { coins: 80, wood: 24, food: 12 }, goals: { population: 14, days: 34 }, tier: 4 },
@@ -295,6 +308,16 @@ export function practiceContent(difficulty = 'normal', seed = null) {
 
 // ---- Challenges -------------------------------------------------------------------
 export const CHALLENGES = [
+  {
+    id: 'ch-utilities', version: CONTENT_VERSION, kind: 'challenge',
+    name: 'Utility Charter', seed: hashString('ch-utilities'), gridSize: 8,
+    terrainOpts: { hills: 1, forests: 2, rocks: 0 },
+    start: { coins: 75, wood: 20, food: 40 },
+    goals: { population: 4, days: 24 },
+    mechanics: ['road', 'house', 'well', 'pipe', 'line'],
+    par: { days: 12, score: 400 }, theme: 'meadow',
+    blurb: 'Lay pipes and power lines on roads. Connect a Well and the Village Hall to your homes.',
+  },
   {
     id: 'ch-speedrun', version: CONTENT_VERSION, kind: 'challenge',
     name: 'Against the Sun', seed: hashString('ch-speedrun'), gridSize: 9,
@@ -367,6 +390,7 @@ export function materialize(def) {
     mastery: !!def.mastery,
     allowUndo: !!def.allowUndo,
     blurb: def.blurb || '',
+    ...(def.frontier ? { frontier: true } : {}),
   };
 }
 
@@ -410,6 +434,10 @@ export function validateContent(def) {
 }
 
 export function botMove(state) {
+  if (state.mechanics.includes('pipe') && state.mechanics.includes('line')) {
+    const hint = R.suggestAction(state);
+    return hint?.kind === 'place' ? { type: 'place', building: hint.type, x: hint.x, y: hint.y } : null;
+  }
   // Strategy: keep farms ahead of food, wells covering houses, lumber income,
   // houses+roads toward the population goal, fulfil orders when safe.
   const legal = R.legalActions(state);

@@ -41,7 +41,7 @@ export function buildingName(type) { return BUILDINGS[type] ? T(BUILDINGS[type].
 export function buildingDesc(type) { return BUILDINGS[type] ? T(BUILDINGS[type].desc) : ''; }
 export function invalidText(reason) { return INVALID_REASONS[reason] ? T(INVALID_REASONS[reason]) : T('Invalid action.'); }
 
-const RES = { food: N('food'), wood: N('wood'), coins: N('coins') };
+const RES = { food: N('food'), wood: N('wood'), coins: N('coins'), flour: N('flour'), planks: N('planks') };
 
 /** A rule event's log/toast text in the current language (falls back to the English text). */
 export function eventText(ev) {

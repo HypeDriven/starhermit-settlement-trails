@@ -5,7 +5,7 @@
 **Genre:** Settlement simulation  
 **Players:** 1 player; asynchronous score comparison on leaderboards  
 **Targets:** the StarHermit client (native) and browsers (the StarHermit engine's web runtime), desktop and mobile, landscape and portrait  
-**Implementation:** a StarHermit engine **script game** (TypeScript on the host API, `engine.version=1.55.0`, `engine.minor=55`): the settlement on `starhermit:scene`, every screen on `starhermit:ui`, sound on `starhermit:audio`, saves on `starhermit:storage`, the platform on `starhermit:platform`
+**Implementation:** a StarHermit engine **script game** (TypeScript on the host API, `engine.version=1.62.0`, `engine.minor=62`): the settlement on `starhermit:scene`, every screen on `starhermit:ui`, sound on `starhermit:audio`, saves on `starhermit:storage`, the platform on `starhermit:platform`
 
 ## 1. Product vision
 
@@ -45,6 +45,17 @@ Progress measures population wellbeing, balanced services, and scenario objectiv
 - **Practice:** selectable difficulty, restart, undo where rules permit, and no effect on competitive rating.
 - **Challenge:** constrained goals such as move limits, speed targets, altered layouts, or restricted tools.
 - **Score chase:** asynchronous global and friends comparisons using validated seeds and rulesets.
+
+### Frontier Charter
+
+The unranked Frontier Charter runs for 56 days. Time starts paused so players can plan and build. The opening guide marks the Village Hall and a legal road tile, then offers a connected tile for the first house. Either placement can be made from its guide button or through the normal toolbox. Legacy Practice, Journey, Daily and Challenge sessions retain their original rules and replay identities.
+
+- Farms, lumber huts, markets and populated homes share road capacity. Shipments slow when every available route is congested. The tile inspector shows the last day's road traffic, and alternate routes can carry deliveries around crowded tiles.
+- Watch Posts protect nearby homes. The inspector shows children, adults and elders alongside available beds and satisfaction. Healthy households can have children and residents age out. A home may grow vegetables in its garden or keep hens in its backyard.
+- Housing, shop and works districts give distinct local incentives. Workshops turn wood into planks or food into flour for trade orders. A connected market brings traveling merchants who sell goods for a limited time.
+- Farms lose fertility while growing crops. Switching between grain and beans restores fertility after a fallow day. Lumbering consumes standing timber. When forest is cleared, forage moves to nearby woods if it can.
+- Hamlets extend the local road network and specialize in fields, timber or river farms. Their trade benefits require a road connection to the Village Hall.
+- Spring and autumn allow normal production. In summer, dry farms yield less. Winter reduces farm output and increases demand. Connected granaries store spare food and use it when the settlement runs short.
 
 ### Difficulty and content generation
 
@@ -143,7 +154,7 @@ The authored one-shots (`sfx/*.opus`, `sfx/manifest.json`) per event on the effe
 
 ## 5. Technical architecture
 
-- `js/rules.js`, `js/content.js`, `js/session.js`, `js/rng.js`: the pure, deterministic rules, content (44 Journey stages, 5 lessons, Daily, Practice, 4 challenges, themes, the greedy validator bot) and session (commands, undo, the day clock fed by the runtime's fixed steps, snapshots, replay envelopes), shared with the node tests.
+- `js/rules.js`, `js/frontier.js`, `js/content.js`, `js/session.js`, `js/rng.js`: the pure, deterministic rules, content, and session logic (commands, undo, fixed-step days, snapshots, replay envelopes), shared with the node tests.
 - `js/store.js`: settings, progress, achievements, local boards and the autosave as versioned, checksummed documents over a swappable key/value backend; the cloud-document merge; the game's option validation.
 - `js/i18n.js`, `assets/strings.json`, `js/names.js`: localization.
 - `native/main.ts` (screen flow, input, clock, lessons, results), `native/screens.ts` (every screen), `native/render.ts`, `native/quality.ts`, `native/audio.ts`, `native/platform.ts`, `native/style.ts` (tools/ui-style.css → assets/ui-style.json, high-contrast tokens), `native/i18n.ts`, `native/game.ts` (typed facade over the js modules).
@@ -197,9 +208,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 Cosmetic particle emitters use native GPU particles with automatic CPU fallback on devices or graphics tiers without GPU particle support.
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses StarHermit 1.62.0 on WebGPU, or WebGL 2 where WebGPU is missing. Native and browser players can use the runtime’s Auto or Custom graphics modes. Custom can turn down effects the settlement requests without changing simulation speed. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 

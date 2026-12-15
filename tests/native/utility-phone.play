@@ -1,0 +1,67 @@
+# viewport 390x844@2
+until 600 Daily Trail
+frames 20
+touch =Challenges
+until 300 Utility Charter
+frames 20
+touch =Start Utility Charter
+until 400 Day 0 / 24
+frames 180
+touch Road (
+frames 6
+touch 272 422
+frames 12
+touch 295 407
+frames 12
+touch House (
+frames 6
+touch 269 393
+frames 12
+touch Well (
+frames 6
+touch 247 437
+frames 12
+touch Inspect,
+frames 6
+touch 269 393
+until 120 ❌ water
+expect ❌ power
+save disconnected
+touch Toggle inspector panel
+frames 10
+touch Water Pipe (
+frames 6
+touch 295 407
+frames 16
+touch 272 422
+frames 16
+touch Inspect,
+frames 6
+touch 269 393
+until 120 ✅ water
+expect ❌ power
+save water-only
+touch Toggle inspector panel
+frames 10
+touch Power Line (
+frames 6
+touch 295 407
+frames 16
+touch 272 422
+frames 14
+touch Inspect,
+frames 6
+touch 269 393
+until 120 ✅ power
+expect ✅ water
+expect Happiness: 100%
+save both-connected
+touch Toggle inspector panel
+frames 8
+save routes-visible
+touch =Speed 1
+frames 8
+touch =Speed 2
+until 1200 Charter fulfilled!
+frames 12
+save charter-won

@@ -28,7 +28,8 @@ import {
 } from "starhermit:scene";
 import { GPUParticleEmitter, type GPUParticleEmitterOptions } from "starhermit:particles";
 import { OffscreenCanvas } from "starhermit:canvas";
-import type { Content, HouseInfo, State, Theme } from "./game.ts";
+import { ROAD_CAPACITY } from "../js/frontier.js";
+import type { Content, FrontierOpening, HouseInfo, State, Theme } from "./game.ts";
 import { PARTICLE_MAX, particlePool, type Look } from "./quality.ts";
 
 const TILE = 1;
@@ -255,6 +256,12 @@ const cursorMesh = new Mesh(curGeo, new MeshBasicMaterial({ color: palette.curso
 cursorMesh.visible = false;
 cursorMesh.renderOrder = 10;
 selectGroup.add(selectRing, cursorMesh);
+const guideOrigin = new Mesh(ringGeo, new MeshBasicMaterial({ color: palette.cursor, depthTest: false, toneMapped: false }));
+const guideLot = new Mesh(curGeo, new MeshBasicMaterial({ color: palette.select, depthTest: false, toneMapped: false }));
+guideOrigin.visible = guideLot.visible = false;
+guideOrigin.renderOrder = guideLot.renderOrder = 12;
+selectGroup.add(guideOrigin, guideLot);
+let frontierOpening: FrontierOpening | null = null;
 let ghost: Group | null = null;
 let ghostType: string | null = null;
 let ghostAt: { x: number; y: number; valid: boolean } | null = null;
@@ -314,6 +321,7 @@ export function load(c: Content, th: Theme): void {
   waterPhase = [];
   content = c;
   theme = th;
+  setFrontierOpening(null);
   decorTerrain = c.terrain.slice();
   if (ghost) { selectGroup.remove(ghost); disposeObj(ghost); ghost = null; ghostType = null; }
 
@@ -573,7 +581,16 @@ function mergeParts(group: Group): Group {
 }
 
 /** render.js _buildingParts: a building as a group of low-poly parts. */
-function buildingParts(type: string): Group {
+const utilityDirections = [[-1, 0], [1, 0], [0, -1], [0, 1]] as const;
+function utilityMask(state: State, x: number, y: number, service: "pipe" | "line", source: "well" | "hall"): number {
+  return utilityDirections.reduce((mask, [dx, dy], i) => {
+    const nx = x + dx, ny = y + dy;
+    if (nx < 0 || ny < 0 || nx >= state.grid.w || ny >= state.grid.h) return mask;
+    const neighbor = state.cells[ny * state.grid.w + nx];
+    return neighbor?.type === source || neighbor?.[service] ? mask | (1 << i) : mask;
+  }, 0);
+}
+function buildingParts(type: string, pipes = -1, lines = -1, district?: string | null, backyard?: string, traffic = 0): Group {
   const g = new Group();
   const add = (geo: BufferGeometry, color: number, x = 0, y = 0, z = 0, ry = 0, opts?: MatOpts): Mesh => {
     const m = new Mesh(geo, mat(color, opts));
@@ -587,11 +604,33 @@ function buildingParts(type: string): Group {
   const det = detailed();
   const seg = look!.budget.segments;
   const roof = { roughness: 0.6, env: 0.5 };
+  const zoneColors: Record<string, number> = { Housing: 0x53a873, Shops: 0x468dcc, Works: 0xd68b49 };
+  if (district && zoneColors[district] !== undefined) {
+    add(new BoxGeometry(0.74, 0.025, 0.06), zoneColors[district], 0, 0.023, 0.4);
+  }
+  if (backyard) {
+    add(new BoxGeometry(0.26, 0.07, 0.37), backyard === "garden" ? 0x6c923c : 0xc9a14b, -0.32, 0.048, 0.15);
+    for (const z of [0.08, 0.19, 0.30]) {
+      add(new IcosahedronGeometry(0.045, 0), backyard === "garden" ? 0x92cb55 : 0xf2e6c7, -0.32, 0.1, z);
+    }
+  }
+  if (traffic > 0) {
+    add(new BoxGeometry(0.18, 0.085, 0.12), traffic > ROAD_CAPACITY ? 0xd3523e : 0xe5bd63, 0.15, 0.095, -0.18);
+  }
   const glow = { roughness: 0.3, emissive: 0xffb65a, emissiveIntensity: windowGlow };
   const win = (x: number, y: number, z: number, ry = 0): void => {
     if (!det) return;
     const w = add(new BoxGeometry(0.09, 0.09, 0.012), 0x3a2a18, x, y, z, ry, glow);
     w.castShadow = false;
+  };
+  const utility = (mask: number, color: number, offset: number): void => {
+    add(new BoxGeometry(0.11, 0.04, 0.11), color, offset, 0.12, offset);
+    utilityDirections.forEach(([dx, dz], i) => {
+      if (!(mask & (1 << i))) return;
+      const size = 0.5 - (dx || dz) * offset;
+      add(new BoxGeometry(dx ? size : 0.055, 0.032, dz ? size : 0.055),
+        color, offset + dx * size / 2, 0.105, offset + dz * size / 2);
+    });
   };
   switch (type) {
     case "hall": {
@@ -610,8 +649,12 @@ function buildingParts(type: string): Group {
         add(new BoxGeometry(0.05, 0.075, 0.9), 0x6f6356, -0.43, 0.037, 0); // kerbs
         add(new BoxGeometry(0.05, 0.075, 0.9), 0x6f6356, 0.43, 0.037, 0);
       }
+      if (pipes >= 0) utility(pipes, 0x32b4ec, -0.12);
+      if (lines >= 0) utility(lines, 0xffcb4d, 0.12);
       break;
     }
+    case "pipe": utility(15, 0x32b4ec, -0.12); break;
+    case "line": utility(15, 0xffcb4d, 0.12); break;
     case "house": {
       add(new BoxGeometry(0.5, 0.38, 0.5), 0xe8d8b8, 0, 0.19, 0);
       add(new ConeGeometry(0.42, 0.32, 4), 0xb0503c, 0, 0.53, 0, PI / 4, roof);
@@ -653,6 +696,28 @@ function buildingParts(type: string): Group {
       add(new BoxGeometry(0.04, 0.4, 0.04), 0x6b4a2f, -0.26, 0.2, 0.26);
       break;
     }
+    case "watch":
+      add(new BoxGeometry(0.13, 0.65, 0.13), 0x6d4932, -0.18, 0.325, 0);
+      add(new BoxGeometry(0.13, 0.65, 0.13), 0x6d4932, 0.18, 0.325, 0);
+      add(new BoxGeometry(0.48, 0.24, 0.40), 0x8d7655, 0, 0.64, 0);
+      add(new ConeGeometry(0.36, 0.24, 4), 0x677b66, 0, 0.85, 0, PI / 4);
+      break;
+    case "workshop":
+      add(new BoxGeometry(0.65, 0.46, 0.53), 0x97745b, 0, 0.23, 0);
+      add(new ConeGeometry(0.49, 0.30, 4), 0x586b80, 0, 0.58, 0, PI / 4);
+      add(new BoxGeometry(0.13, 0.50, 0.13), 0xa55745, 0.21, 0.69, -0.12);
+      break;
+    case "granary":
+      add(new CylinderGeometry(0.23, 0.26, 0.56, 9), 0xbc9a58, 0, 0.28, 0);
+      add(new ConeGeometry(0.32, 0.28, 9), 0x9e683e, 0, 0.70, 0);
+      break;
+    case "outpost":
+      add(new BoxGeometry(0.56, 0.32, 0.38), 0x9a7950, 0, 0.16, 0);
+      add(new ConeGeometry(0.44, 0.28, 4), 0x9a624d, 0, 0.45, 0, PI / 4);
+      add(new BoxGeometry(0.03, 0.53, 0.03), 0x63472f, 0.35, 0.265, 0.16);
+      add(new BoxGeometry(0.18, 0.12, 0.023), 0xe8bd72, 0.27, 0.47, 0.16);
+      break;
+    case "district": break;
     default: add(new BoxGeometry(0.4, 0.4, 0.4), 0x888888, 0, 0.2, 0);
   }
   return g;
@@ -689,24 +754,32 @@ export function sync(state: State, needs: Map<number, HouseInfo> | null): void {
   const seen = new Set<string>();
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      const b = state.cells[y * w + x];
-      if (!b) continue;
+      const i = y * w + x, b = state.cells[i];
+      const district = state.frontier?.districts[i];
+      if (!b && !district) continue;
+      const type = b?.type ?? "district";
       const k = x + "," + y;
       seen.add(k);
       const existing = buildingMeshes.get(k);
-      if (!existing || existing.userData.type !== b.type) {
+      const pipes = b?.pipe ? utilityMask(state, x, y, "pipe", "well") : -1;
+      const lines = b?.line ? utilityMask(state, x, y, "line", "hall") : -1;
+      const traffic = type === "road" ? Math.min(ROAD_CAPACITY + 1, state.frontier?.roadLoads[i] ?? 0) : 0;
+      const model = `${type}/${pipes}/${lines}/${district ?? ""}/${b?.backyard ?? ""}/${traffic}`;
+      if (!existing || existing.userData.model !== model) {
+        const newBuilding = !!b && (!existing || existing.userData.type !== type);
         if (existing) { buildGroup.remove(existing); disposeObj(existing); }
-        const g = mergeParts(buildingParts(b.type));
+        const g = mergeParts(buildingParts(type, pipes, lines, district, b?.backyard, traffic));
         g.position.set(wx(x), cellTopY(x, y), wz(y));
-        g.userData.type = b.type;
+        g.userData.type = type;
+        g.userData.model = model;
         buildGroup.add(g);
         buildingMeshes.set(k, g);
-        if (!quietSync) {
+        if (!quietSync && newBuilding) {
           if (!reducedMotion) { g.scale.setScalar(0.01); popAnims.push({ group: g, t: 0 }); }
           burst(wx(x), cellTopY(x, y) + 0.4, wz(y), 10);
         }
       }
-      updateNeedSprite(k, x, y, b.type, b.happy);
+      if (b) updateNeedSprite(k, x, y, b.type, b.happy);
     }
   }
   for (const [k, g] of buildingMeshes) {
@@ -749,6 +822,14 @@ export function setCursor(x: number | null, y = 0): void {
   if (x == null || !content) { cursorMesh.visible = false; return; }
   cursorMesh.visible = true;
   cursorMesh.position.set(wx(x), cellTopY(x, y) + 0.06, wz(y));
+}
+export function setFrontierOpening(opening: FrontierOpening | null): void {
+  frontierOpening = opening;
+  guideOrigin.visible = guideLot.visible = !!opening;
+  if (!opening || !content) return;
+  const { origin, x, y } = opening;
+  guideOrigin.position.set(wx(origin.x), cellTopY(origin.x, origin.y) + 0.07, wz(origin.y));
+  guideLot.position.set(wx(x), cellTopY(x, y) + 0.07, wz(y));
 }
 /** render.js setGhost: the building previewed before commit, green when legal, red when not. */
 export function setGhost(x: number | null, y: number, type: string | null, valid: boolean): void {
@@ -890,16 +971,20 @@ export function applyLook(next: Look): void {
 function rebuild(): void {
   const cam = { t: camTarget.clone(), g: camTargetGoal.clone(), d: camDist, dt: camDistTarget, th: camTheta, tht: camThetaTarget };
   const gh = ghostAt && ghostType ? { ...ghostAt, type: ghostType } : null;
+  const opening = frontierOpening;
   load(content!, theme!);
   camTarget.copy(cam.t); camTargetGoal.copy(cam.g);
   camDist = cam.d; camDistTarget = cam.dt; camTheta = cam.th; camThetaTarget = cam.tht;
   if (lastState) { quietSync = true; sync(lastState, houseNeeds); quietSync = false; }
+  setFrontierOpening(opening);
   if (gh) setGhost(gh.x, gh.y, gh.type, gh.valid);
 }
 export function setPalette(name: string): void {
   palette = PALETTES[name] ?? PALETTES.default!;
   (selectRing.material as MeshBasicMaterial).color.setHex(palette.select);
   (cursorMesh.material as MeshBasicMaterial).color.setHex(palette.cursor);
+  (guideOrigin.material as MeshBasicMaterial).color.setHex(palette.cursor);
+  (guideLot.material as MeshBasicMaterial).color.setHex(palette.select);
   if (ghostAt && ghostType) setGhost(ghostAt.x, ghostAt.y, ghostType, ghostAt.valid);
 }
 export function setReducedMotion(on: boolean): void {
