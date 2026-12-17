@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:01:07.37577+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-16T17:53:09.240082+00:00",
+    "coverArtUpdatedAt": "2026-12-17T16:56:47.511432+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-16T17:53:09.225807+00:00",
+      "deployedAt": "2026-12-17T16:56:47.477728+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.62.0",
+      "engineVersion": "1.71.0",
       "deployWarning": null
     },
     "description": "Build homes, roads, services, and production sites to meet residents' needs and fulfill trade orders.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-16T17:53:09.371Z",
-  "sourceCommit": "f3b5e92a299cc6aee35dab305e2e5716fe0db2d2",
-  "bytesReceived": 2333189,
-  "archiveSha256": "42b651e3d8e0020179645e87f61ff3e0698e50ff52f05d5d5e4c2631753fa1f6",
+  "publishedAt": "2026-12-17T16:56:47.719Z",
+  "sourceCommit": "7bff689f2c4285539ca943f26447e0c65e7d335f",
+  "bytesReceived": 2333135,
+  "archiveSha256": "19d780a2d25aa821b43da5abe63bb5e837b9a083f9c8de22cfc7e2888b1b2c7a",
   "indexSha256": "68cf56480464461ad3fcc17e5ecf9fd3f862232d0a76dafa7b10323fe2b903bb",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 2333189,
+    "bytesReceived": 2333135,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.62.0",
+    "engineVersion": "1.71.0",
     "deployWarning": null
   },
   "liveVerification": {
