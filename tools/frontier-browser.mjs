@@ -18,7 +18,7 @@ for (const [name, expected] of Object.entries(files)) {
   assert.equal(createHash('sha256').update(data).digest('hex'), expected.sha256, name);
 }
 console.log('Verified package', createHash('sha256').update(identity).digest('hex'));
-const engine = 'https://engine.starhermit.com/engine/1.71.0/';
+const engine = 'https://engine.starhermit.com/engine/1.72.0/';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.ts': 'text/plain', '.json': 'application/json',
   '.wasm': 'application/wasm', '.png': 'image/png', '.jpg': 'image/jpeg', '.opus': 'audio/opus',
   '.woff2': 'font/woff2', '.ktx2': 'image/ktx2' };
